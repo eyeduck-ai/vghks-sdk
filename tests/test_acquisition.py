@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from dataclasses import replace
 from datetime import date
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -36,6 +37,7 @@ from vghks_sdk.live.failure_simulation import (
 from vghks_sdk.live.login_simulation import _ORIGIN, LoginScenario, _MemoryHTTP
 from vghks_sdk.models import AuthCheckTarget, NumericReport, NumericTable, VisitCase, to_jsonable
 from vghks_sdk.offline.replay import identify_operation, replay_response
+from vghks_sdk.parsing.clinical import parse_numeric_history
 from vghks_sdk.queries import Queries
 
 
@@ -101,8 +103,6 @@ class AcquisitionTests(unittest.TestCase):
         self.assertEqual(result.data.issues[0].code, "NUMERIC_HEADER_UNALIGNED")
 
     def test_only_fully_aligned_eye_header_issues_are_recoverable_warnings(self):
-        from dataclasses import replace
-
         case = VisitCase("TEST001", date(2026, 1, 2), "O", "C1", "70", "Synthetic")
         table = NumericTable(
             "Synthetic", ("日期", "Synthetic", "OS", "OD"),
@@ -130,6 +130,99 @@ class AcquisitionTests(unittest.TestCase):
         ):
             with self.subTest(table=bad):
                 self.assertEqual(acquire(lambda bad=bad: NumericReport(case, (bad,))).status, "PARTIAL")
+
+    def test_single_eye_vacc_with_stale_colspan_preserves_cells_and_warning(self):
+        case = VisitCase("TEST001", date(2026, 1, 2), "O", "C1", "70", "Synthetic")
+        for eye in ("OD", "OS"):
+            with self.subTest(eye=eye):
+                history = parse_numeric_history(f"""
+                    <table class="eTable">
+                      <tr><th rowspan="2">日期</th><th colspan="4">VAcC</th></tr>
+                      <tr><th>{eye}</th></tr>
+                      <tr><td>2026-01-02</td><td>0.8</td></tr>
+                      <tr><td>2026-01-01</td><td></td></tr>
+                    </table>
+                """, mrn=case.mrn)
+                (table,) = history.tables
+                self.assertEqual(table.header_rows, (("日期", "VAcC"), (eye,)))
+                self.assertEqual(table.column_paths, (("日期",), ("VAcC", eye)))
+                self.assertEqual(table.rows, (("2026-01-02", "0.8"), ("2026-01-01", "")))
+                for report in (history, NumericReport(case, (table,))):
+                    result = acquire(lambda report=report: report)
+                    self.assertIs(result.value, report)
+                    self.assertEqual(result.status, "OK")
+                    self.assertTrue(result.data.complete)
+                    self.assertEqual(result.data.issues, ())
+                    self.assertEqual(
+                        [w.code for w in result.data.warnings], ["NUMERIC_HEADER_SPAN_MISMATCH"]
+                    )
+                    self.assertEqual(_counts(report)["numeric_warning_count"], 1)
+                    self.assertEqual(_counts(report)["numeric_error_count"], 0)
+                self.assertEqual(table.parsing_issues, ("NUMERIC_HEADER_SPAN_MISMATCH",))
+
+    def test_single_eye_vacc_requires_unambiguous_headers_paths_and_every_row(self):
+        table = NumericTable(
+            "VAcC", ("日期", "VAcC", "OD"), (("2026-01-02", "0.8"),),
+            header_rows=(("日期", "VAcC"), ("OD",)),
+            column_paths=(("日期",), ("VAcC", "OD")),
+            parsing_issues=("NUMERIC_HEADER_SPAN_MISMATCH",),
+        )
+        for bad in (
+            replace(table, rows=()),
+            replace(table, rows=(*table.rows, ("2026-01-01",))),
+            replace(table, rows=(("2026-01-01", "0.8", "1.0"),)),
+            replace(table, column_paths=()),
+            replace(table, column_paths=(("VAcC", "OD"), ("日期",))),
+            replace(table, column_paths=(("日期",), ("VAcC", "OS"))),
+            replace(table, column_paths=(("日期",), ("Va", "OD"))),
+            replace(table, header_rows=(("日期", "VAcC"), ("OD", "OS"))),
+            replace(table, header_rows=(("日期", "VAcC"), ("OD", "OD"))),
+            replace(table, header_rows=(("日期", "VAcC"), ())),
+            replace(
+                table, headers=("日期", "VAcC", "OU"), header_rows=(("日期", "VAcC"), ("OU",)),
+                column_paths=(("日期",), ("VAcC", "OU")),
+            ),
+            replace(table, title="Va"),
+            replace(
+                table, title="Group", headers=("日期", "Group", "OD"),
+                header_rows=(("日期", "Group"), ("OD",)), column_paths=(("日期",), ("Group", "OD")),
+            ),
+            replace(table, parsing_issues=(*table.parsing_issues, "NUMERIC_ROW_WIDTH_MISMATCH")),
+        ):
+            with self.subTest(table=bad):
+                result = acquire(lambda bad=bad: bad)
+                self.assertEqual(result.status, "PARTIAL")
+                self.assertFalse(result.data.complete)
+                self.assertEqual(tuple(i.code for i in result.data.issues), bad.parsing_issues)
+                self.assertEqual(result.data.warnings, ())
+
+    def test_single_eye_warning_does_not_hide_a_changed_eye_or_missing_cell(self):
+        header = """
+            <tr><th rowspan="2">日期</th><th colspan="4">VAcC</th></tr>
+            <tr><th>OD</th></tr>
+            <tr><td>2026-01-02</td><td>0.8</td></tr>
+        """
+        history = parse_numeric_history(f"""
+            <table class="eTable">{header}</table>
+            <table class="eTable">{header}
+              <tr><th>OS</th></tr>
+              <tr><td>2026-01-01</td><td>1.0</td></tr>
+            </table>
+            <table class="eTable">{header}
+              <tr><td>2026-01-01</td></tr>
+            </table>
+        """, mrn="TEST001")
+        valid, changed, short = history.tables
+        self.assertTrue(assess_data(valid).complete)
+        self.assertFalse(assess_data(changed).complete)
+        self.assertFalse(assess_data(short).complete)
+        result = acquire(lambda: history)
+        self.assertEqual(result.status, "PARTIAL")
+        self.assertEqual([w.code for w in result.data.warnings], ["NUMERIC_HEADER_SPAN_MISMATCH"])
+        self.assertCountEqual(
+            [i.code for i in result.data.issues],
+            ["NUMERIC_HEADER_SPAN_MISMATCH", "NUMERIC_ROW_WIDTH_MISMATCH"],
+        )
 
     def test_error_chain_is_safe_explicit_and_bounded(self):
         root = RequestError("SECRET", code="NETWORK_DNS_FAILED", retry_safe=False)

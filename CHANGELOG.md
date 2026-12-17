@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.24.5
+
+- 修正單眼 VAcC 數值表的完整性判定。日期與明確的 OD 或 OS 逐欄對齊、每列兩格且唯一問題是過大的 `colspan` 時，`assess_data` 與 `acquire` 將 `NUMERIC_HEADER_SPAN_MISMATCH` 列為警告，原值與來源問題碼照常保留。
+- 缺欄、眼別矛盾或另有解析問題時仍回報 `PARTIAL`。雙眼表格的既有對齊規則不變。
+
 ## 0.24.4
 
 - 新增頂層純函式 `patient_name_profile(source='vghks')` 與 `display_patient_name(name, source='vghks')`，讓 SDK 使用者與其他顯示端共用單一來源字表。

@@ -36,7 +36,9 @@ else:
 
 `DataAssessment.availability` 區分 AVAILABLE、EMPTY、NOT_FOUND、NOT_EXECUTED、ATTACHMENT_ONLY、METADATA_ONLY、BINARY_AVAILABLE、UNKNOWN。`item_count` 是該結果的項目數；非空 BinaryAsset 算一份檔案，位元組數仍由 value.size 取得。`complete` 只表示目前支援解析的完整性：True、False 或未知 None，不表示涵蓋全部病歷或臨床資料。`issues` 保留安全的問題碼，不加入病人值或原始文字。
 
-0.22.1 起另有 `warnings`：目前僅限兩層日期／OD／OS 表頭、每列三欄及 `column_paths` 完全對齊時的 `NUMERIC_HEADER_SPAN_MISMATCH`。此警示不使 `complete=False`；原 `NumericTable.parsing_issues` 與原值仍保留。沒有逐欄對齊證據或同時出現其他問題時，`issues` 與 PARTIAL 判定照常保留。整合系統可分別記錄 `data.issues` 與 `data.warnings`。
+眼科數值表的 `NUMERIC_HEADER_SPAN_MISMATCH` 在欄位可完整核對時列入 `warnings`。0.22.1 起支援兩層日期／OD／OS 表頭且每列三欄的表格。0.24.5 另支援明確標示單眼的 VAcC 表格，僅限日期與一個眼別逐欄對齊、每列兩格且沒有其他問題的情況，詳見[數值表格](NUMERIC_REPORTS.md)。
+
+警告本身不影響 `complete`。原 `NumericTable.parsing_issues` 和資料列均會保留。同份報告的其他解析問題仍列入 `issues`，整份結果仍為 `PARTIAL`。整合系統可分別記錄 `data.issues` 與 `data.warnings`。
 
 空清單及合法 None 只說明這次條件下的結果；不能推論全院沒有資料。未執行醫囑、PDF／JPG 參照、已下載 bytes、報告正文分開表示。未知的 dict／HTML 語意保持 UNKNOWN，不靠 truthiness 判空。`assess_data(value)` 可對已取得的支援模型做相同辨識，不會發 HTTP。
 

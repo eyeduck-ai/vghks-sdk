@@ -154,13 +154,26 @@ def _parsing_issues(codes: tuple[str, ...]) -> tuple[ErrorInfo, ...]:
 
 
 def _aligned_eye_table(table: NumericTable) -> bool:
-    """A stale group colspan is recoverable only with an exact OD/OS cell grid."""
+    """Accept a stale colspan only for an exact binocular or single-eye VAcC grid."""
 
-    if len(table.header_rows) != 2 or tuple(map(len, table.header_rows)) != (2, 2):
+    if len(table.header_rows) != 2:
         return False
     first, second = table.header_rows
-    if first[0] != "日期" or not first[1] or set(second) != {"OD", "OS"}:
+    if len(first) != 2 or first[0] != "日期" or not first[1]:
         return False
-    if table.column_paths != (("日期",), (first[1], second[0]), (first[1], second[1])):
+    if len(second) == 1:
+        # header_rows stops at the first data row. Extra headings later in
+        # the table could switch eyes, so also check the flattened headings.
+        if not (
+            table.title == first[1] == "VAcC"
+            and second[0] in ("OD", "OS")
+            and table.headers == ("日期", "VAcC", second[0])
+            and table.parsing_issues == ("NUMERIC_HEADER_SPAN_MISMATCH",)
+        ):
+            return False
+    elif len(second) != 2 or set(second) != {"OD", "OS"}:
         return False
-    return bool(table.rows) and all(len(row) == 3 for row in table.rows)
+    paths = (("日期",), *((first[1], eye) for eye in second))
+    if table.column_paths != paths or not table.rows:
+        return False
+    return all(len(row) == len(paths) for row in table.rows)

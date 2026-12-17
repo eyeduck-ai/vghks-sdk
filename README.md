@@ -1,6 +1,6 @@
 # vghks-sdk
 
-可組合的 VGHKS 內網 Python SDK，提供病人、門診、SOAP、醫囑、報告、手術、審查及簽到退功能。共用登入、SSO、Session 與錯誤處理，以 Requests 運作。版本 **0.24.4**，Python 3.10+，MIT 授權。
+可組合的 VGHKS 內網 Python SDK，提供病人、門診、SOAP、醫囑、報告、手術、審查及簽到退功能。共用登入、SSO、Session 與錯誤處理，以 Requests 運作。版本 **0.24.5**，Python 3.10+，MIT 授權。
 
 這是獨立開發的 SDK，並非醫院官方產品。使用者仍需具備內網存取與相應資料查詢權限。
 
